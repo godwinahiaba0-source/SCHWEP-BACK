@@ -1,0 +1,482 @@
+const express = require('express');
+
+module.exports = function(pool, verifyToken, verifyAdmin, bcrypt) {
+  const router = express.Router();
+
+  // ==========================================
+  // 0. USER SUBMISSION ENDPOINTS (WITH SOCKET.IO BROADCAST)
+  // ==========================================
+  router.post('/user/deposit', async (req, res) => {
+    try {
+      const { userId, phone, amount, channel, transactionId, reference, proofImage } = req.body;
+      
+      const query = `INSERT INTO deposits (user_id, phone, amount, channel, transaction_id, reference, proof_image, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`;
+      const [result] = await pool.query(query, [userId, phone, amount, channel, transactionId, reference, proofImage]);
+      
+      const newDepositId = result.insertId;
+
+      // Broadcast real-time event to Admin Panel
+      if (global.io) {
+        global.io.to('admin_room').emit('new_recharge_received', {
+          id: newDepositId,
+          userId,
+          phone,
+          amount,
+          channel,
+          transaction_id: transactionId,
+          proof_image: proofImage,
+          status: 'pending'
+        });
+      }
+
+      res.json({ success: true, message: 'Deposit request submitted successfully.' });
+    } catch (err) {
+      console.error('User deposit error:', err);
+      res.status(500).json({ success: false, message: 'Database error saving deposit.' });
+    }
+  });
+
+  router.post('/user/withdraw', async (req, res) => {
+    try {
+      const { userId, phone, amount, fee, netAmount, method, accountInfo, accountNumber, netAmountToReceive } = req.body;
+      
+      const finalUserId = userId;
+      const finalAmount = parseFloat(amount || 0);
+      const finalFee = parseFloat(fee || (finalAmount * 0.05));
+      const finalNet = parseFloat(netAmount || netAmountToReceive || (finalAmount - finalFee));
+      const finalMethod = method || 'MTN';
+      const finalAccount = accountInfo || accountNumber || 'N/A';
+      
+      // Fallback: if userId is missing from body, try to extract from Authorization token if available
+      let resolvedUserId = finalUserId;
+      if (!resolvedUserId) {
+        const authHeader = req.headers['authorization'];
+        if (authHeader) {
+          try {
+            const token = authHeader.split(' ')[1];
+            const decoded = jwt.verify(token, process.env.JWT_SECRET || 'fallback_secret');
+            resolvedUserId = decoded.id;
+          } catch (e) {}
+        }
+      }
+
+      if (!resolvedUserId) {
+        return res.status(401).json({ success: false, message: 'Authentication required' });
+      }
+
+      // Check if user account has withdrawal enabled or is soft-deleted
+      const [userRows] = await pool.query('SELECT withdrawals_enabled, is_deleted, phone FROM users WHERE user_id = ?', [resolvedUserId]);
+      if (userRows.length === 0 || userRows[0].is_deleted === 1) {
+        return res.status(403).json({ success: false, message: 'Account not active' });
+      }
+      if (userRows[0].withdrawals_enabled === 0) {
+        return res.status(400).json({ success: false, message: 'withdrawal function not enabled' });
+      }
+
+      const finalPhone = phone || userRows[0].phone;
+
+      const query = `INSERT INTO withdrawals (user_id, phone, amount, fee, net_amount, method, account_info, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`;
+      const [result] = await pool.query(query, [resolvedUserId, finalPhone, finalAmount, finalFee, finalNet, finalMethod, finalAccount]);
+
+      const newWithdrawalId = result.insertId;
+
+      // Broadcast real-time event to Admin Panel
+      if (global.io) {
+        global.io.to('admin_room').emit('new_withdrawal_received', {
+          id: newWithdrawalId,
+          userId: resolvedUserId,
+          phone: finalPhone,
+          amount: finalAmount,
+          fee: finalFee,
+          net_amount: finalNet,
+          method: finalMethod,
+          account_info: finalAccount,
+          status: 'pending'
+        });
+      }
+
+      res.json({ success: true, message: 'Withdrawal request submitted successfully.' });
+    } catch (err) {
+      console.error('User withdrawal error:', err);
+      res.status(500).json({ success: false, message: 'Database error saving withdrawal.' });
+    }
+  });
+
+  // ==========================================
+  // 1. STATS & OVERVIEW ENDPOINT
+  // ==========================================
+  router.get('/admin/stats', verifyToken, verifyAdmin, async (req, res) => {
+    try {
+      const [userCount] = await pool.query('SELECT COUNT(*) as count FROM users');
+      const [totalDeps] = await pool.query('SELECT SUM(amount) as total FROM deposits WHERE status = "approved"');
+      const [totalWds] = await pool.query('SELECT SUM(amount) as total FROM withdrawals WHERE status = "approved"');
+      
+      let totalWithdrawals = totalWds[0].total;
+      if (totalWithdrawals === null) {
+        const [altWds] = await pool.query('SELECT SUM(amount) as total FROM withdrawals WHERE status = "approved"');
+        totalWithdrawals = altWds[0].total || 0;
+      }
+
+      res.json({
+        success: true,
+        stats: {
+          totalUsers: userCount[0].count || 0,
+          totalDeposits: totalDeps[0].total || 0,
+          totalWithdrawals: totalWithdrawals
+        }
+      });
+    } catch (err) {
+      console.error('Stats error:', err);
+      res.status(500).json({ success: false, message: 'Failed to fetch dashboard stats' });
+    }
+  });
+
+  // ==========================================
+  // 2. NOTICE SYSTEM ENDPOINTS
+  // ==========================================
+  let globalNotice = { message: '' };
+
+  router.get('/notice', async (req, res) => {
+    res.json({ success: true, notice: globalNotice });
+  });
+
+  router.post('/admin/notice', verifyToken, verifyAdmin, async (req, res) => {
+    const { message } = req.body;
+    globalNotice = { message: message || '' };
+    
+    if (global.io) {
+      global.io.emit('global_notice_updated', { message: globalNotice.message });
+    }
+
+    res.json({ success: true, message: message ? 'Broadcast notice updated successfully' : 'Notice cleared' });
+  });
+
+  // ==========================================
+  // 3. RECHARGE (DEPOSIT) MANAGEMENT ENDPOINTS
+  // ==========================================
+  router.get('/admin/recharges', verifyToken, verifyAdmin, async (req, res) => {
+    try {
+      const [recharges] = await pool.query(`
+        SELECT d.*, u.phone 
+        FROM deposits d 
+        JOIN users u ON d.user_id = u.user_id 
+        ORDER BY d.created_at DESC
+      `);
+      res.json({ success: true, recharges });
+    } catch (err) {
+      console.error('Fetch recharges error:', err);
+      res.status(500).json({ success: false, message: 'Failed to fetch recharge data' });
+    }
+  });
+
+  router.post('/admin/recharges/action', verifyToken, verifyAdmin, async (req, res) => {
+    const { transactionId, action } = req.body;
+    const connection = await pool.getConnection();
+    
+    try {
+      await connection.beginTransaction();
+
+      const [txs] = await connection.query('SELECT * FROM deposits WHERE id = ?', [transactionId]);
+      if (txs.length === 0) {
+        await connection.release();
+        return res.status(404).json({ success: false, message: 'Recharge transaction not found' });
+      }
+
+      const tx = txs[0];
+      if (tx.status !== 'pending') {
+        await connection.release();
+        return res.status(400).json({ success: false, message: 'Transaction is already processed' });
+      }
+
+      const newStatus = action === 'approve' ? 'approved' : 'rejected';
+      await connection.query('UPDATE deposits SET status = ? WHERE id = ?', [newStatus, transactionId]);
+
+      if (action === 'approve') {
+        await connection.query('UPDATE users SET balance = balance + ? WHERE user_id = ?', [tx.amount, tx.user_id]);
+      }
+
+      await connection.commit();
+      connection.release();
+
+      res.json({ success: true, message: `Recharge successfully ${newStatus}` });
+    } catch (err) {
+      await connection.rollback();
+      connection.release();
+      console.error('Recharge action error:', err);
+      res.status(500).json({ success: false, message: 'Server error processing recharge action' });
+    }
+  });
+
+  // ==========================================
+  // 4. WITHDRAWAL MANAGEMENT ENDPOINTS
+  // ==========================================
+  router.get('/admin/withdrawals', verifyToken, verifyAdmin, async (req, res) => {
+    try {
+      const [withdrawals] = await pool.query(`
+        SELECT 
+          w.*, 
+          u.phone,
+          COALESCE(b.channel, w.method, 'MoMo') AS bank_channel,
+          COALESCE(b.official_name, 'N/A') AS bank_official_name,
+          COALESCE(b.account_number, 'N/A') AS bank_account_number
+        FROM withdrawals w 
+        JOIN users u ON w.user_id = u.user_id 
+        LEFT JOIN bank_cards b ON w.user_id = b.user_id
+        ORDER BY w.id DESC
+      `);
+      res.json({ success: true, withdrawals });
+    } catch (err) {
+      console.error('Fetch withdrawals error:', err);
+      res.status(500).json({ success: false, message: 'Failed to fetch withdrawals' });
+    }
+  });
+
+  router.post('/admin/withdrawals/action', verifyToken, verifyAdmin, async (req, res) => {
+    const { transactionId, action } = req.body;
+    const connection = await pool.getConnection();
+
+    try {
+      await connection.beginTransaction();
+
+      const [txs] = await connection.query('SELECT * FROM withdrawals WHERE id = ? FOR UPDATE', [transactionId]);
+      if (txs.length === 0) {
+        await connection.release();
+        return res.status(404).json({ success: false, message: 'Withdrawal transaction not found' });
+      }
+
+      const tx = txs[0];
+      if (tx.status !== 'pending') {
+        await connection.release();
+        return res.status(400).json({ success: false, message: 'Withdrawal is already processed' });
+      }
+
+      const newStatus = action === 'approve' ? 'approved' : 'rejected';
+      await connection.query('UPDATE withdrawals SET status = ? WHERE id = ?', [newStatus, transactionId]);
+
+      if (action === 'reject') {
+        const refundAmount = parseFloat(tx.amount || tx.net_amount || 0);
+        await connection.query('UPDATE users SET balance = balance + ? WHERE user_id = ?', [refundAmount, tx.user_id]);
+
+        await connection.query(
+          `INSERT INTO transactions (user_id, title, category, type, amount, status, created_at) 
+           VALUES (?, ?, 'refund', 'withdrawal_refund', ?, 'Completed', NOW())`,
+          [tx.user_id, `Withdrawal Refund (WD_${tx.id})`, refundAmount]
+        );
+      }
+
+      await connection.commit();
+      connection.release();
+
+      res.json({ success: true, message: `Withdrawal successfully ${newStatus}` });
+    } catch (err) {
+      await connection.rollback();
+      connection.release();
+      console.error('Withdrawal action error:', err);
+      res.status(500).json({ success: false, message: 'Server error processing withdrawal action' });
+    }
+  });
+
+  // ==========================================
+  // 5. USER MANAGEMENT & CONTROLS ENDPOINTS
+  // ==========================================
+  router.get('/admin/users', verifyToken, verifyAdmin, async (req, res) => {
+    try {
+      const [users] = await pool.query(`
+        SELECT 
+          u.user_id as id, 
+          u.phone, 
+          u.balance, 
+          u.vip_level, 
+          u.withdrawals_enabled,
+          u.is_deleted,
+          COALESCE(inviter.phone, 'Direct / None') as invited_by_phone,
+          (SELECT COUNT(*) FROM team_referrals tr WHERE tr.ancestor_user_id = u.user_id) as total_referrals,
+          (SELECT COUNT(DISTINCT tr.descendant_user_id) FROM team_referrals tr JOIN deposits d ON tr.descendant_user_id = d.user_id WHERE tr.ancestor_user_id = u.user_id AND d.status = 'approved') as deposited_referrals,
+          (SELECT COUNT(*) FROM team_referrals tr WHERE tr.ancestor_user_id = u.user_id AND tr.descendant_user_id NOT IN (SELECT COALESCE(user_id, 0) FROM deposits WHERE status = 'approved')) as non_deposited_referrals
+        FROM users u
+        LEFT JOIN users inviter ON u.invited_by = inviter.user_id
+        ORDER BY u.user_id DESC
+      `);
+      res.json({ success: true, users });
+    } catch (err) {
+      console.error('Fetch users error:', err);
+      res.status(500).json({ success: false, message: 'Failed to fetch users list' });
+    }
+  });
+
+  router.post('/admin/users/toggle-withdrawal', verifyToken, verifyAdmin, async (req, res) => {
+    const { userId, enabled } = req.body;
+    try {
+      await pool.query('UPDATE users SET withdrawals_enabled = ? WHERE user_id = ?', [enabled, userId]);
+      res.json({ success: true, message: `User withdrawals successfully ${enabled === 1 ? 'enabled' : 'disabled'}.` });
+    } catch (err) {
+      console.error('Toggle withdrawal error:', err);
+      res.status(500).json({ success: false, message: 'Database error updating withdrawal status.' });
+    }
+  });
+
+  router.post('/admin/users/action', verifyToken, verifyAdmin, async (req, res) => {
+    const { userId, action } = req.body;
+    try {
+      if (action === 'delete') {
+        await pool.query('UPDATE users SET is_deleted = 1 WHERE user_id = ?', [userId]);
+        res.json({ success: true, message: 'User account soft-deleted.' });
+      } else if (action === 'restore') {
+        await pool.query('UPDATE users SET is_deleted = 0 WHERE user_id = ?', [userId]);
+        res.json({ success: true, message: 'User account restored.' });
+      } else {
+        res.status(400).json({ success: false, message: 'Invalid user action specified.' });
+      }
+    } catch (err) {
+      console.error('User action error:', err);
+      res.status(500).json({ success: false, message: 'Database error modifying user account status.' });
+    }
+  });
+
+  router.post('/admin/users/balance', verifyToken, verifyAdmin, async (req, res) => {
+    const { phone, type, amount } = req.body;
+    const numericAmount = parseFloat(amount);
+
+    if (!numericAmount || numericAmount <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid adjustment amount.' });
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+
+      const [userRows] = await connection.query('SELECT user_id FROM users WHERE phone = ? FOR UPDATE', [phone]);
+      if (userRows.length === 0) {
+        await connection.rollback();
+        connection.release();
+        return res.status(404).json({ success: false, message: 'User phone number not found.' });
+      }
+
+      const userId = userRows[0].user_id;
+      const operator = type === 'add' ? '+' : '-';
+      const signedAmount = type === 'add' ? numericAmount : -numericAmount;
+
+      const [result] = await connection.query(`UPDATE users SET balance = balance ${operator} ? WHERE user_id = ?`, [numericAmount, userId]);
+      
+      if (result.affectedRows === 0) {
+        await connection.rollback();
+        connection.release();
+        return res.status(404).json({ success: false, message: 'Failed to update user balance.' });
+      }
+
+      const title = type === 'add' ? 'Rewards' : 'Penalty';
+      await connection.query(
+        `INSERT INTO transactions (user_id, title, category, type, amount, status, created_at) 
+         VALUES (?, ?, ?, ?, ?, 'Completed', NOW())`,
+        [userId, title, 'admin_adjustment', type === 'add' ? 'credit' : 'debit', signedAmount]
+      );
+
+      await connection.commit();
+      connection.release();
+
+      res.json({ success: true, message: 'User balance updated successfully and logged in records.' });
+    } catch (err) {
+      await connection.rollback();
+      connection.release();
+      console.error('Balance adjustment error:', err);
+      res.status(500).json({ success: false, message: 'Failed to adjust user balance.' });
+    }
+  });
+
+  router.post('/admin/bankcard/reset', verifyToken, verifyAdmin, async (req, res) => {
+    const { userId, phone } = req.body;
+    try {
+      let targetUserId = userId;
+
+      if (!targetUserId && phone) {
+        const [users] = await pool.query('SELECT user_id FROM users WHERE phone = ?', [phone]);
+        if (users.length > 0) targetUserId = users[0].user_id;
+      } else if (targetUserId) {
+        const [users] = await pool.query('SELECT user_id FROM users WHERE user_id = ? OR phone = ?', [targetUserId, targetUserId]);
+        if (users.length > 0) targetUserId = users[0].user_id;
+      }
+
+      if (!targetUserId) {
+        return res.status(404).json({ success: false, message: 'User not found by phone number or ID.' });
+      }
+
+      await pool.query('DELETE FROM bank_cards WHERE user_id = ?', [targetUserId]);
+
+      res.json({ success: true, message: 'Payment account details reset successfully. User can now bind a new card.' });
+    } catch (err) {
+      console.error('Bank reset error:', err);
+      res.status(500).json({ success: false, message: 'Failed to reset bank card details.' });
+    }
+  });
+
+  router.post('/admin/users/reset-password', verifyToken, verifyAdmin, async (req, res) => {
+    const { userId, phone, newPassword } = req.body;
+    try {
+      let targetUserId = userId;
+      let targetPhone = phone;
+
+      if (!targetUserId && targetPhone) {
+        // Phone explicitly provided
+      } else if (targetUserId) {
+        const [users] = await pool.query('SELECT user_id, phone FROM users WHERE user_id = ? OR phone = ?', [targetUserId, targetUserId]);
+        if (users.length > 0) {
+          targetUserId = users[0].user_id;
+        } else {
+          targetPhone = targetUserId;
+          targetUserId = null;
+        }
+      }
+
+      const salt = await bcrypt.genSalt(10);
+      const hashedPassword = await bcrypt.hash(newPassword, salt);
+
+      let query = '';
+      let params = [];
+
+      if (targetUserId) {
+        query = 'UPDATE users SET password_hash = ? WHERE user_id = ?';
+        params = [hashedPassword, targetUserId];
+      } else if (targetPhone) {
+        query = 'UPDATE users SET password_hash = ? WHERE phone = ?';
+        params = [hashedPassword, targetPhone];
+      } else {
+        return res.status(400).json({ success: false, message: 'User identifier (Phone or ID) required.' });
+      }
+
+      const [result] = await pool.query(query, params);
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ success: false, message: 'User not found in database.' });
+      }
+
+      res.json({ success: true, message: 'User password reset successfully.' });
+    } catch (err) {
+      console.error('Password reset error:', err);
+      res.status(500).json({ success: false, message: 'Failed to reset user password.' });
+    }
+  });
+
+  router.get('/admin/users/:userId/referrals', verifyToken, verifyAdmin, async (req, res) => {
+    const { userId } = req.params;
+    try {
+      const [tree] = await pool.query(`
+        SELECT 
+          u.user_id as id, 
+          u.phone, 
+          u.balance, 
+          tr.level,
+          (SELECT COALESCE(SUM(amount), 0) FROM deposits WHERE user_id = u.user_id AND status = 'approved') as total_deposited
+        FROM team_referrals tr
+        JOIN users u ON tr.descendant_user_id = u.user_id
+        WHERE tr.ancestor_user_id = ?
+        ORDER BY tr.level ASC
+      `, [userId]);
+
+      res.json({ success: true, tree });
+    } catch (err) {
+      console.error('Referral tree error:', err);
+      res.status(500).json({ success: false, message: 'Failed to fetch referral tree downlines.' });
+    }
+  });
+
+  return router;
+};
