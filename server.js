@@ -14,6 +14,7 @@ const { initDeviceWorker, buyDevice } = require('./deviceController');
 const { initInvestmentWorker } = require('./investmentWorker');
 const { getTeamReport } = require('./teamController');
 const { register, login, adminLogin } = require('./authController');
+const { mountSpinRoutes } = require('./spinController');
 const adminRoutes = require('./adminRoutes');
 const userRoutes = require('./userRoutes');
 
@@ -263,6 +264,7 @@ app.get('/api/team/report', verifyToken, async (req, res) => {
   }
 });
 
+mountSpinRoutes(app, pool, verifyToken);
 app.use('/api', userRoutes(pool, verifyToken, upload));
 app.use('/api', adminRoutes(pool, verifyToken, verifyAdmin, bcrypt));
 
