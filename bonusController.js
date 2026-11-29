@@ -38,6 +38,54 @@ async function ensureBonusTables(db) {
   });
 }
 
+// GET /api/bonus/list (Admin list of created bonus codes)
+const listBonusCodes = async (req, res, db) => {
+  if (!isAdminRequest(req)) {
+    return res.status(403).json({ success: false, message: 'Forbidden: Admin access required.' });
+  }
+
+  try {
+    const [rows] = await db.query(
+      `SELECT id, code, amount, max_claims, claimed_count, is_active, expires_at, created_at
+       FROM bonus_codes
+       ORDER BY id DESC
+       LIMIT 50`
+    );
+    return res.json({ success: true, codes: rows });
+  } catch (error) {
+    console.error('List bonus codes error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load bonus codes.' });
+  }
+};
+
+// POST /api/bonus/toggle (Admin pause/activate a bonus code)
+const toggleBonusCode = async (req, res, db) => {
+  if (!isAdminRequest(req)) {
+    return res.status(403).json({ success: false, message: 'Forbidden: Admin access required.' });
+  }
+
+  const id = Number(req.body?.id);
+  const isActive = req.body?.isActive ? 1 : 0;
+
+  if (!id) {
+    return res.status(400).json({ success: false, message: 'Bonus code ID is required.' });
+  }
+
+  try {
+    await db.execute(
+      `UPDATE bonus_codes SET is_active = ? WHERE id = ?`,
+      [isActive, id]
+    );
+    return res.json({
+      success: true,
+      message: isActive ? 'Bonus code activated.' : 'Bonus code paused.'
+    });
+  } catch (error) {
+    console.error('Toggle bonus code error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update bonus code.' });
+  }
+};
+
 // POST /api/bonus/claim
 const claimBonus = async (req, res, db) => {
   const userId = getEffectiveUserId(req);
