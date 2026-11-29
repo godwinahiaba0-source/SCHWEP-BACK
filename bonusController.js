@@ -7,6 +7,13 @@ function isAdminRequest(req) {
   return Boolean(req.user?.isAdmin || req.user?.is_admin || role === 'admin' || role === 'superadmin');
 }
 
+function toMysqlDateTime(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString().slice(0, 19).replace('T', ' ');
+}
+
 async function ensureBonusTables(db) {
   await db.query(`
     CREATE TABLE IF NOT EXISTS bonus_codes (
@@ -245,7 +252,7 @@ const createBonusCode = async (req, res, db) => {
   const code = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
   const amount = Number(req.body?.amount);
   const maxClaims = req.body?.maxClaims !== undefined ? Number(req.body.maxClaims) : 100;
-  const expiresAt = req.body?.expiresAt || null;
+  const formattedExpiresAt = toMysqlDateTime(req.body?.expiresAt);
 
   if (!code || Number.isNaN(amount) || amount <= 0) {
     return res.status(400).json({ success: false, message: 'Provide a valid code and positive GHS amount.' });
@@ -255,13 +262,18 @@ const createBonusCode = async (req, res, db) => {
     await db.execute(
       `INSERT INTO bonus_codes (code, amount, max_claims, expires_at)
        VALUES (?, ?, ?, ?)`,
-      [code, amount.toFixed(2), Number.isNaN(maxClaims) ? 100 : maxClaims, expiresAt]
+      [code, amount.toFixed(2), Number.isNaN(maxClaims) ? 100 : maxClaims, formattedExpiresAt]
     );
 
     return res.status(201).json({
       success: true,
       message: `Bonus code ${code} created for ${amount.toFixed(2)} GHS.`,
-      bonusCode: { code, amount: Number(amount.toFixed(2)), maxClaims }
+      bonusCode: {
+        code,
+        amount: Number(amount.toFixed(2)),
+        maxClaims,
+        expiresAt: formattedExpiresAt
+      }
     });
   } catch (error) {
     if (error?.code === 'ER_DUP_ENTRY') {
@@ -279,4 +291,4 @@ function mountBonusRoutes(app, db, verifyToken) {
   app.post('/api/bonus/create', verifyToken, (req, res) => createBonusCode(req, res, db));
 }
 
-module.exports = { mountBonusRoutes, claimBonus, getBonusHistory, createBonusCode };
+module.exports = { mountBonusRoutes, claimBonus, getBonusHistory, createBonusCode, listBonusCodes, toggleBonusCode };
