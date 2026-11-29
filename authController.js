@@ -183,15 +183,16 @@ const login = async (req, res, db, JWT_SECRET) => {
 const adminLogin = async (req, res, db, JWT_SECRET) => {
   const { username, password } = req.body;
   try {
-    const [admins] = await db.query('SELECT * FROM admins WHERE username = ?', [username]);
+    const cleanUsername = typeof username === 'string' ? username.trim() : '';
+    const [admins] = await db.query('SELECT * FROM admins WHERE username = ?', [cleanUsername]);
     if (admins.length === 0) {
-      return res.status(400).json({ success: false, message: 'Invalid admin credentials' });
+      return res.status(400).json({ success: false, message: 'Admin user not found' });
     }
 
     const admin = admins[0];
     const isMatch = await bcrypt.compare(password, admin.password);
     if (!isMatch) {
-      return res.status(400).json({ success: false, message: 'Invalid admin credentials' });
+      return res.status(400).json({ success: false, message: 'Password mismatch' });
     }
 
     const token = jwt.sign(
