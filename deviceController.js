@@ -1,5 +1,16 @@
 const cron = require('node-cron');
 
+const VIP_TEAM_REQUIREMENTS = {
+    5: 5,
+    6: 15,
+    7: 20,
+    8: 30,
+    9: 35,
+    10: 40,
+    11: 45,
+    12: 50
+};
+
 // Setup the hourly cron job worker (Runs 24/7 with VIP 0 Free Payouts, Device Yields & 3-Level Hourly Commissions)
 function initDeviceWorker(db) {
     cron.schedule('0 * * * *', async () => {
@@ -169,9 +180,32 @@ const buyDevice = async (req, res, db) => {
         if (devices.length === 0) throw new Error('Device not found');
         const device = devices[0];
         const devicePrice = parseFloat(device.price);
-        const buyerTierId = device.id;
+        const buyerTierId = parseInt(device.id, 10);
 
-        // 2. Get user balance
+        // 2. Enforce active team member requirement for VIP 5 through VIP 12 purchases
+        const requiredActiveMembers = VIP_TEAM_REQUIREMENTS[buyerTierId];
+        if (requiredActiveMembers) {
+            const [teamRows] = await connection.execute(
+                `SELECT COUNT(DISTINCT u.user_id) AS activeCount
+                 FROM team_referrals tr
+                 JOIN users u ON tr.descendant_user_id = u.user_id
+                 WHERE tr.ancestor_user_id = ?
+                   AND COALESCE(u.vip_level, 0) > 0
+                   AND EXISTS (
+                       SELECT 1 FROM user_devices ud
+                       WHERE ud.user_id = u.user_id AND ud.status = 'ACTIVE'
+                   )`,
+                [userId]
+            );
+            const activeCount = parseInt(teamRows[0]?.activeCount || 0, 10);
+            if (activeCount < requiredActiveMembers) {
+                throw new Error(
+                    `To purchase VIP ${buyerTierId}, you need at least ${requiredActiveMembers} active team members who have purchased VIP and leased equipment (current active members: ${activeCount}).`
+                );
+            }
+        }
+
+        // 3. Get user balance
         const [users] = await connection.execute(
             `SELECT balance FROM users WHERE user_id = ? FOR UPDATE`,
             [userId]
@@ -179,7 +213,7 @@ const buyDevice = async (req, res, db) => {
         if (users.length === 0) throw new Error('User not found');
         if (users[0].balance < devicePrice) throw new Error('Insufficient balance');
 
-        // 3. Deduct balance and assign device
+        // 4. Deduct balance and assign device
         await connection.execute(
             `UPDATE users SET balance = balance - ? WHERE user_id = ?`,
             [devicePrice, userId]
@@ -190,7 +224,7 @@ const buyDevice = async (req, res, db) => {
             [userId, deviceId, devicePrice, device.hourly_yield]
         );
 
-        // 4. Recalculate and update buyer's max VIP Level based on active devices
+        // 5. Recalculate and update buyer's max VIP Level based on active devices
         const [maxTierResult] = await connection.execute(
             `SELECT COALESCE(MAX(vd.id), 0) as max_tier 
              FROM user_devices ud 
@@ -212,7 +246,7 @@ const buyDevice = async (req, res, db) => {
         );
 
         // ==========================================
-        // 5. MULTI-LEVEL INSTANT REFERRAL REBATES
+        // 6. MULTI-LEVEL INSTANT REFERRAL REBATES
         // ==========================================
         const rebateRates = { 1: 0.10, 2: 0.05, 3: 0.03 };
         const [uplines] = await connection.execute(
@@ -257,7 +291,7 @@ const buyDevice = async (req, res, db) => {
         await connection.commit();
         res.json({ 
             success: true, 
-            message: `Successfully purchased ${device.name} and distributed referral rebates!`,
+            message: `Successfully purchased ${device.name}!`,
             vipLevel: newVipLevel 
         });
 
