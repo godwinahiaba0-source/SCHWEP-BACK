@@ -328,7 +328,7 @@ function userRoutes(pool, verifyToken, upload) {
 
     try {
       const [userRows] = await pool.query(
-        'SELECT balance, fund_password, is_deleted FROM users WHERE user_id = ?',
+        'SELECT balance, vip_level, fund_password, is_deleted FROM users WHERE user_id = ?',
         [req.user.id]
       );
       if (userRows.length === 0 || userRows[0].is_deleted === 1) {
@@ -336,6 +336,38 @@ function userRoutes(pool, verifyToken, upload) {
       }
 
       const user = userRows[0];
+      const userVip = parseInt(user.vip_level, 10) || 0;
+
+      // 0 = Sunday, 1 = Monday, 2 = Tuesday, 3 = Wednesday, 4 = Thursday, 5 = Friday, 6 = Saturday
+      const dayOfWeek = new Date().getDay();
+      const vipSchedule = {
+        0: [4],      // Sunday: VIP 4
+        1: [1, 6],   // Monday: VIP 1 and VIP 6
+        2: [5, 10],  // Tuesday: VIP 5 and VIP 10
+        3: [2, 7],   // Wednesday: VIP 2 and VIP 7
+        4: [3, 8],   // Thursday: VIP 3 and VIP 8
+        5: [1, 5],   // Friday: VIP 1 and VIP 5
+        6: [9]       // Saturday: VIP 9
+      };
+
+      const dayNames = {
+        0: 'Sunday (VIP 4)',
+        1: 'Monday (VIP 1, VIP 6)',
+        2: 'Tuesday (VIP 5, VIP 10)',
+        3: 'Wednesday (VIP 2, VIP 7)',
+        4: 'Thursday (VIP 3, VIP 8)',
+        5: 'Friday (VIP 1, VIP 5)',
+        6: 'Saturday (VIP 9)'
+      };
+
+      const allowedVipsToday = vipSchedule[dayOfWeek] || [];
+      if (!allowedVipsToday.includes(userVip)) {
+        return res.status(400).json({
+          success: false,
+          message: `Withdrawals today (${dayNames[dayOfWeek]}) are not open for VIP ${userVip}.`
+        });
+      }
+
       const currentBalance = parseFloat(user.balance || 0);
 
       if (currentBalance < withdrawalAmount) {
