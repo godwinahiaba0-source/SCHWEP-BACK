@@ -32,6 +32,31 @@ async function ensureRedBlackTables(db) {
   });
 }
 
+// GET /api/game/red-black/wallet
+const getRedBlackWallet = async (req, res, db) => {
+  const userId = getEffectiveUserId(req);
+  if (!userId) {
+    return res.status(401).json({ success: false, message: 'Unauthorized: User ID missing from token.' });
+  }
+
+  try {
+    const [users] = await db.query(
+      `SELECT id, user_id, balance FROM users WHERE user_id = ? OR id = ? LIMIT 1`,
+      [userId, userId]
+    );
+
+    if (users.length === 0) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+
+    const balance = Number(parseFloat(users[0].balance || 0).toFixed(2));
+    return res.json({ success: true, balance });
+  } catch (error) {
+    console.error('Red Black wallet error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load wallet balance.' });
+  }
+};
+
 // POST /api/game/red-black
 const playRedBlack = async (req, res, db) => {
   const userId = getEffectiveUserId(req);
@@ -169,8 +194,17 @@ const getRedBlackHistory = async (req, res, db) => {
 
 function mountRedBlackRoutes(app, db, verifyToken) {
   ensureRedBlackTables(db);
+  app.get('/api/game/red-black/wallet', verifyToken, (req, res) => getRedBlackWallet(req, res, db));
   app.post('/api/game/red-black', verifyToken, (req, res) => playRedBlack(req, res, db));
   app.get('/api/game/red-black/history', verifyToken, (req, res) => getRedBlackHistory(req, res, db));
 }
 
-module.exports = { mountRedBlackRoutes, playRedBlack, getRedBlackHistory };
+module.exports = { mountRedBlackRoutes, getRedBlackWallet, playRedBlack, getRedBlackHistory };
+
+const baseUrl = typeof API_BASE_URL !== 'undefined' ? API_BASE_URL : '';
+const profileEndpoints = [
+  `${baseUrl}/api/game/red-black/wallet`,
+  `${baseUrl}/api/user/profile`,
+  `${baseUrl}/api/auth/me`,
+  `${baseUrl}/api/wallet`
+];
