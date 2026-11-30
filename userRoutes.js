@@ -93,7 +93,7 @@ function userRoutes(pool, verifyToken, upload) {
     }
   });
 
-  // Get user's team members / referrals by level[cite: 11]
+  // Get user's team members / referrals by level
   router.get('/user/team/members', verifyToken, async (req, res) => {
     try {
       const [members] = await pool.query(`
@@ -146,7 +146,6 @@ function userRoutes(pool, verifyToken, upload) {
       res.status(500).json({ success: false, message: 'Failed to bind account' });
     }
   });
-  
 
   // 3. ACCOUNTING RECORDS
   router.get('/accounting', verifyToken, async (req, res) => {
@@ -322,69 +321,23 @@ function userRoutes(pool, verifyToken, upload) {
     const { amount, handlingFee, netAmountToReceive, method, accountDetails, accountNumber, fundPassword } = req.body;
     const withdrawalAmount = parseFloat(amount);
 
-    if (!withdrawalAmount || isNaN(withdrawalAmount)) {
-      return res.status(400).json({ success: false, message: 'Please enter a valid withdrawal amount.' });
+    if (!withdrawalAmount || isNaN(withdrawalAmount) || withdrawalAmount < 50) {
+      return res.status(400).json({ success: false, message: 'Minimum withdrawal amount is GH₵ 50.00.' });
     }
-    
+
     try {
-      // Check user balance, fund password, and withdrawal enablement status
-      const [userRows] = await pool.query('SELECT balance, fund_password, withdrawals_enabled, is_deleted FROM users WHERE user_id = ?', [req.user.id]);
+      const [userRows] = await pool.query(
+        'SELECT balance, fund_password, is_deleted FROM users WHERE user_id = ?',
+        [req.user.id]
+      );
       if (userRows.length === 0 || userRows[0].is_deleted === 1) {
         return res.status(403).json({ success: false, message: 'Account not active' });
       }
-      
+
       const user = userRows[0];
-      
-      if (user.withdrawals_enabled === 0) {
-        return res.status(400).json({ success: false, message: 'withdrawal function not enabled' });
-      }
+      const currentBalance = parseFloat(user.balance || 0);
 
-      // ==========================================
-      // PROGRESSIVE WITHDRAWAL TIER CHECKS
-      // ==========================================
-      const [countRows] = await pool.query(
-        'SELECT COUNT(*) as successCount FROM withdrawals WHERE user_id = ? AND status = "approved"',
-        [req.user.id]
-      );
-      const successfulCount = countRows[0].successCount || 0;
-
-      let minLimit = 0;
-      let maxLimit = Infinity;
-
-      if (successfulCount === 0) {
-        minLimit = 20; maxLimit = 45;
-      } else if (successfulCount === 1) {
-        minLimit = 50; maxLimit = 120;
-      } else if (successfulCount === 2) {
-        minLimit = 150; maxLimit = 250;
-      } else if (successfulCount === 3) {
-        minLimit = 300; maxLimit = 450;
-      } else if (successfulCount === 4) {
-        minLimit = 500; maxLimit = 750;
-      } else if (successfulCount === 5) {
-        minLimit = 800; maxLimit = 900;
-      } else if (successfulCount === 6) {
-        minLimit = 1000; maxLimit = 1450;
-      } else if (successfulCount === 7) {
-        minLimit = 1500; maxLimit = 2000;
-      } else {
-        // 8th time and beyond: min exceeds 1500 (i.e. 1501+), no maximum limit
-        minLimit = 1501;
-        maxLimit = Infinity;
-      }
-
-      if (withdrawalAmount < minLimit || (maxLimit !== Infinity && withdrawalAmount > maxLimit)) {
-        const errorMsg = maxLimit === Infinity
-          ? `For withdrawal #${successfulCount + 1}, the minimum amount is GH₵ ${minLimit} (No maximum limit).`
-          : `For withdrawal #${successfulCount + 1}, the allowed range is GH₵ ${minLimit} to GH₵ ${maxLimit}.`;
-        return res.status(400).json({ success: false, message: errorMsg });
-      }
-      // ==========================================
-
-      const currentBalance = user.balance;
-      const totalDeduction = withdrawalAmount;
-
-      if (currentBalance < totalDeduction) {
+      if (currentBalance < withdrawalAmount) {
         return res.status(400).json({ success: false, message: 'Insufficient balance for withdrawal' });
       }
 
@@ -402,7 +355,7 @@ function userRoutes(pool, verifyToken, upload) {
       try {
         await connection.beginTransaction();
 
-        await connection.query('UPDATE users SET balance = balance - ? WHERE user_id = ?', [totalDeduction, req.user.id]);
+        await connection.query('UPDATE users SET balance = balance - ? WHERE user_id = ?', [withdrawalAmount, req.user.id]);
         await connection.query(
           'INSERT INTO withdrawals (user_id, amount, fee, net_amount, method, account_info, status, created_at) VALUES (?, ?, ?, ?, ?, ?, "pending", NOW())',
           [req.user.id, withdrawalAmount, handlingFee || 0, netAmountToReceive || withdrawalAmount, method || 'Bank', accountNumber || accountDetails || '']
