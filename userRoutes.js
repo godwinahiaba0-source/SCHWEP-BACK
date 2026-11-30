@@ -320,6 +320,7 @@ function userRoutes(pool, verifyToken, upload) {
   const handleWithdrawalRequest = async (req, res) => {
     const { amount, handlingFee, netAmountToReceive, method, accountDetails, accountNumber, fundPassword } = req.body;
     const withdrawalAmount = parseFloat(amount);
+    const submittedFundPassword = String(fundPassword || '').trim();
 
     if (!withdrawalAmount || isNaN(withdrawalAmount) || withdrawalAmount < 50) {
       return res.status(400).json({ success: false, message: 'Minimum withdrawal amount is GH₵ 50.00.' });
@@ -341,14 +342,17 @@ function userRoutes(pool, verifyToken, upload) {
         return res.status(400).json({ success: false, message: 'Insufficient balance for withdrawal' });
       }
 
-      if (user.fund_password) {
-        if (!fundPassword) {
-          return res.status(400).json({ success: false, message: 'Please enter your fund password.' });
-        }
-        const isMatch = await bcrypt.compare(fundPassword, user.fund_password);
-        if (!isMatch) {
-          return res.status(400).json({ success: false, message: 'Incorrect fund password.' });
-        }
+      if (!user.fund_password) {
+        return res.status(400).json({ success: false, message: 'Please set your fund password before withdrawing.' });
+      }
+
+      if (!submittedFundPassword) {
+        return res.status(400).json({ success: false, message: 'Please enter your fund password.' });
+      }
+
+      const isMatch = await bcrypt.compare(submittedFundPassword, String(user.fund_password));
+      if (!isMatch) {
+        return res.status(400).json({ success: false, message: 'Incorrect fund password.' });
       }
 
       const connection = await pool.getConnection();
