@@ -243,10 +243,10 @@ function userRoutes(pool, verifyToken, upload) {
         success: true,
         exchangeRate: 12.5,
         usdtAddress: process.env.USDT_WALLET_ADDRESS || 'TByjYGQHM4H29bngfATXPyQSepdfSKEABn',
-        kbNumber: process.env.KB_NUMBER || '0599432374',
-        kbName: process.env.KB_NAME || 'MATHIAS KOFI LUMOR',
+        kbNumber: process.env.KB_NUMBER || '0555691377',
+        kbName: process.env.KB_NAME || 'DAVID ATOGTIGE AZUKURUGO',
         solNumber: process.env.SOL_NUMBER || '0504387431',
-        solName: process.env.SOL_NAME || 'GODWIN K. TIMOTHY AHIABA'
+        solName: process.env.SOL_NAME || 'G. K. TIMOTHY'
       });
     } catch (err) {
       res.status(500).json({ success: false, message: 'Failed to load recharge configuration' });
