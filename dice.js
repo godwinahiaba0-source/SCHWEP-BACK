@@ -8,46 +8,68 @@ const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'your_jwt_secret_key';
 
 const pool = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost',
-  port: Number(process.env.DB_PORT || 3306),
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'schwep',
+  host: process.env.DB_HOST || process.env.MYSQLHOST || 'localhost',
+  port: Number(process.env.DB_PORT || process.env.MYSQLPORT) || 3306,
+  user: process.env.DB_USER || process.env.MYSQLUSER || 'root',
+  password: process.env.DB_PASSWORD || process.env.MYSQLPASSWORD || '',
+  database: process.env.DB_NAME || process.env.MYSQLDATABASE || 'schwep',
   waitForConnections: true,
   connectionLimit: 10,
-  queueLimit: 0
+  queueLimit: 0,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 0
 });
 
-pool.query(`
-  CREATE TABLE IF NOT EXISTS dice_rounds (
-    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    user_id BIGINT UNSIGNED NOT NULL,
-    selected_option ENUM('low', 'seven', 'high') NOT NULL,
-    multiplier INT NOT NULL,
-    stake DECIMAL(12, 2) NOT NULL,
-    die1 TINYINT NOT NULL,
-    die2 TINYINT NOT NULL,
-    sum TINYINT NOT NULL,
-    won TINYINT(1) NOT NULL DEFAULT 0,
-    payout DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
-    balance_after DECIMAL(12, 2) NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_dice_user_created (user_id, created_at DESC)
-  )
-`).catch((err) => {
-  console.error('Failed to ensure dice_rounds table exists:', err);
-});
+(async () => {
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS dice_rounds (
+        id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        user_id BIGINT UNSIGNED NOT NULL,
+        selected_option ENUM('low', 'seven', 'high') NOT NULL,
+        multiplier INT NOT NULL,
+        stake DECIMAL(12, 2) NOT NULL,
+        die1 TINYINT NOT NULL,
+        die2 TINYINT NOT NULL,
+        sum TINYINT NOT NULL,
+        won TINYINT(1) NOT NULL DEFAULT 0,
+        payout DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+        balance_after DECIMAL(12, 2) NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_dice_user_created (user_id, created_at DESC)
+      )
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS transactions (
+        id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        user_id BIGINT UNSIGNED NOT NULL,
+        type VARCHAR(40) NOT NULL,
+        title VARCHAR(160) NOT NULL,
+        amount DECIMAL(12, 2) NOT NULL,
+        status VARCHAR(32) NOT NULL DEFAULT 'success',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_tx_user_created (user_id, created_at DESC)
+      )
+    `);
+  } catch (err) {
+    console.error('Failed to ensure dice/accounting tables exist:', err);
+  }
+})();
 
 const DICE_OPTIONS = {
   low: {
+    label: '2-6',
     multiplier: 2,
     check: (sum) => sum >= 2 && sum <= 6
   },
   seven: {
+    label: '7',
     multiplier: 3,
     check: (sum) => sum === 7
   },
   high: {
+    label: '8-12',
     multiplier: 2,
     check: (sum) => sum >= 8 && sum <= 12
   }
@@ -76,6 +98,28 @@ function getUserId(req) {
 function toMoney(val) {
   const num = Number(val);
   return Number.isFinite(num) ? Number(num.toFixed(2)) : 0;
+}
+
+// Record accounting ledger entry safely without breaking the dice roll transaction
+async function logAccountingEntry(conn, { userId, type, title, amount, status = 'success' }) {
+  try {
+    await conn.query(
+      `INSERT INTO transactions (user_id, type, title, amount, status)
+       VALUES (?, ?, ?, ?, ?)`,
+      [userId, type, title, toMoney(amount), status]
+    );
+  } catch (err) {
+    // Fallback if your existing transactions table uses `description` instead of `title`
+    try {
+      await conn.query(
+        `INSERT INTO transactions (user_id, type, description, amount, status)
+         VALUES (?, ?, ?, ?, ?)`,
+        [userId, type, title, toMoney(amount), status]
+      );
+    } catch (fallbackErr) {
+      console.warn('Could not write to transactions table:', fallbackErr.message);
+    }
+  }
 }
 
 // GET /api/game/dice/wallet
@@ -192,6 +236,26 @@ router.post('/', authenticateToken, async (req, res) => {
       'UPDATE users SET balance = ? WHERE id = ?',
       [updatedBalance, userId]
     );
+
+    // Record stake debit in accounting ledger
+    await logAccountingEntry(conn, {
+      userId,
+      type: 'debit',
+      title: `Dice Roll (${opt.label})`,
+      amount: -stake,
+      status: 'success'
+    });
+
+    // Record payout credit in accounting ledger when won
+    if (won && payout > 0) {
+      await logAccountingEntry(conn, {
+        userId,
+        type: 'credit',
+        title: `Dice Win (${die1}+${die2}=${sum} on ${opt.label})`,
+        amount: payout,
+        status: 'success'
+      });
+    }
 
     await conn.query(
       `INSERT INTO dice_rounds
