@@ -17,6 +17,7 @@ const { register, login, adminLogin } = require('./authController');
 const { mountSpinRoutes } = require('./spinController');
 const { mountBonusRoutes } = require('./bonusController');
 const { mountRedBlackRoutes } = require('./redBlackController');
+const diceRoutes = require('./dice');
 const adminRoutes = require('./adminRoutes');
 const userRoutes = require('./userRoutes');
 
@@ -269,6 +270,7 @@ app.get('/api/team/report', verifyToken, async (req, res) => {
 mountSpinRoutes(app, pool, verifyToken);
 mountBonusRoutes(app, pool, verifyToken);
 mountRedBlackRoutes(app, pool, verifyToken);
+app.use('/api/game/dice', diceRoutes);
 app.use('/api', userRoutes(pool, verifyToken, upload));
 app.use('/api', adminRoutes(pool, verifyToken, verifyAdmin, bcrypt));
 
