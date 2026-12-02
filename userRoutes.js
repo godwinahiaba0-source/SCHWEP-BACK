@@ -242,8 +242,8 @@ function userRoutes(pool, verifyToken, upload) {
         success: true,
         exchangeRate: 12.5,
         usdtAddress: process.env.USDT_WALLET_ADDRESS || 'TByjYGQHM4H29bngfATXPyQSepdfSKEABn',
-        kbNumber: process.env.KB_NUMBER || '0248382103',
-        kbName: process.env.KB_NAME || 'ANTOINETTE KUMASENU',
+        kbNumber: process.env.KB_NUMBER || '0553520854',
+        kbName: process.env.KB_NAME || 'BLESSING AHIABA',
         solNumber: process.env.SOL_NUMBER || '0508532030',
         solName: process.env.SOL_NAME || 'BLESSING A. APAMPIKA'
       });
