@@ -244,8 +244,8 @@ function userRoutes(pool, verifyToken, upload) {
         usdtAddress: process.env.USDT_WALLET_ADDRESS || 'TByjYGQHM4H29bngfATXPyQSepdfSKEABn',
         kbNumber: process.env.KB_NUMBER || '0555691377',
         kbName: process.env.KB_NAME || 'DAVID ATOGTIGE AZUKURUGO',
-        solNumber: process.env.SOL_NUMBER || '0504387431',
-        solName: process.env.SOL_NAME || 'G. K. TIMOTHY'
+        solNumber: process.env.SOL_NUMBER || '0508532030',
+        solName: process.env.SOL_NAME || 'BLESSING A. APAMPIKA'
       });
     } catch (err) {
       res.status(500).json({ success: false, message: 'Failed to load recharge configuration' });
