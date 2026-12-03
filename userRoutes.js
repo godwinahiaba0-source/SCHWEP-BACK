@@ -8,23 +8,24 @@ function userRoutes(pool, verifyToken, upload) {
   router.get('/user/profile', verifyToken, async (req, res) => {
     try {
       const [rows] = await pool.query(
-        'SELECT user_id, phone, vip_level, avatar_url, balance, fund_password, referral_code FROM users WHERE user_id = ?', 
+        'SELECT user_id, phone, vip_level, avatar_url, balance, fund_password, referral_code FROM users WHERE user_id = ?',
         [req.user.id]
       );
       if (rows.length === 0) return res.status(404).json({ success: false, message: 'User not found' });
-      
+
       const user = rows[0];
-      res.json({ 
-        success: true, 
+      res.json({
+        success: true,
         user: {
           id: user.user_id,
           phone: user.phone,
           vip_level: user.vip_level,
+          avatar: user.avatar_url,
           avatar_url: user.avatar_url,
           balance: user.balance,
           hasFundPassword: user.fund_password ? true : false,
           referral_code: user.referral_code
-        } 
+        }
       });
     } catch (err) {
       console.error(err);
@@ -37,7 +38,7 @@ function userRoutes(pool, verifyToken, upload) {
       const userId = req.user.id;
 
       const [rows] = await pool.query(
-        'SELECT balance, referral_rebate, total_team_benefits, vip_level FROM users WHERE user_id = ?', 
+        'SELECT balance, referral_rebate, total_team_benefits, vip_level FROM users WHERE user_id = ?',
         [userId]
       );
       const user = rows.length > 0 ? rows[0] : { balance: 0.00, referral_rebate: 0.00, total_team_benefits: 0.00, vip_level: 0 };
@@ -84,27 +85,31 @@ function userRoutes(pool, verifyToken, upload) {
   });
 
   router.post('/user/update-avatar', verifyToken, async (req, res) => {
-  try {
-    const userId = req.user.id || req.user.userId;
-    const { avatar } = req.body;
+    try {
+      const userId = req.user.id || req.user.userId;
+      const { avatar } = req.body;
 
-    if (typeof avatar !== 'string' || !avatar.trim()) {
-      return res.status(400).json({ success: false, message: 'Avatar is required.' });
+      if (typeof avatar !== 'string' || !avatar.trim()) {
+        return res.status(400).json({ success: false, message: 'Avatar is required.' });
+      }
+
+      const cleanAvatar = avatar.trim();
+      await pool.query(
+        'UPDATE users SET avatar_url = ? WHERE user_id = ?',
+        [cleanAvatar, userId]
+      );
+
+      return res.json({
+        success: true,
+        avatar: cleanAvatar,
+        avatar_url: cleanAvatar,
+        message: 'Avatar saved.'
+      });
+    } catch (err) {
+      console.error('Update avatar error:', err);
+      return res.status(500).json({ success: false, message: 'Failed to update avatar.' });
     }
-
-    const cleanAvatar = avatar.trim();
-    await pool.query('UPDATE users SET avatar = ? WHERE id = ?', [cleanAvatar, userId]);
-
-    return res.json({
-      success: true,
-      avatar: cleanAvatar,
-      message: 'Avatar saved.'
-    });
-  } catch (err) {
-    console.error('Update avatar error:', err);
-    return res.status(500).json({ success: false, message: 'Failed to update avatar.' });
-  }
-});
+  });
 
   // Get user's team members / referrals by level
   router.get('/user/team/members', verifyToken, async (req, res) => {
@@ -165,7 +170,7 @@ function userRoutes(pool, verifyToken, upload) {
     try {
       const userId = req.user.id;
       const [txRows] = await pool.query(
-        `SELECT transaction_id AS id, COALESCE(title, type) AS title, category, type, amount, COALESCE(status, 'Completed') AS status, payment_channel, reference_code, created_at FROM transactions WHERE user_id = ?`, 
+        `SELECT transaction_id AS id, COALESCE(title, type) AS title, category, type, amount, COALESCE(status, 'Completed') AS status, payment_channel, reference_code, created_at FROM transactions WHERE user_id = ?`,
         [userId]
       );
 
@@ -459,10 +464,10 @@ function userRoutes(pool, verifyToken, upload) {
         `SELECT ui.*, COALESCE(wp.daily_profit_percentage, 2.00) AS daily_profit_percentage, COALESCE(wp.duration_days, 3) AS duration_days, COALESCE(wp.plan_name, 'Investment Plan') AS plan_name 
          FROM user_investments ui 
          LEFT JOIN wealth_plans wp ON ui.plan_id = wp.plan_id 
-         WHERE ui.user_id = ? ORDER BY ui.started_at DESC`, 
+         WHERE ui.user_id = ? ORDER BY ui.started_at DESC`,
         [userId]
       );
-      
+
       const [users] = await pool.query('SELECT balance FROM users WHERE user_id = ?', [userId]);
 
       let activeInvested = 0;
@@ -475,14 +480,14 @@ function userRoutes(pool, verifyToken, upload) {
 
           const profitPercent = parseFloat(inv.daily_profit_percentage) || 2.00;
           const durationDays = parseInt(inv.duration_days) || 3;
-          
+
           const totalProfit = invested * (profitPercent / 100);
           todaysEarnings += totalProfit / durationDays;
         }
       });
 
-      res.json({ 
-        success: true, 
+      res.json({
+        success: true,
         balance: users.length > 0 ? users[0].balance : 0,
         summary: {
           activeInvested: activeInvested.toFixed(2),
@@ -490,7 +495,7 @@ function userRoutes(pool, verifyToken, upload) {
         },
         activeInvested: activeInvested.toFixed(2),
         todaysEarnings: todaysEarnings.toFixed(2),
-        investments: investments 
+        investments: investments
       });
     } catch (err) {
       console.error('Error fetching fund summary:', err);
