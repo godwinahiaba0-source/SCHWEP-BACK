@@ -5,6 +5,9 @@ function userRoutes(pool, verifyToken, upload) {
   const router = express.Router();
 
   // 1. USER PROFILE & ACCOUNT SUMMARY
+  const DEFAULT_AVATAR = 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150';
+
+  // 1. USER PROFILE & ACCOUNT SUMMARY
   router.get('/user/profile', verifyToken, async (req, res) => {
     try {
       const [rows] = await pool.query(
@@ -14,14 +17,18 @@ function userRoutes(pool, verifyToken, upload) {
       if (rows.length === 0) return res.status(404).json({ success: false, message: 'User not found' });
 
       const user = rows[0];
+      const activeAvatar = (user.avatar_url && user.avatar_url.trim())
+        ? user.avatar_url.trim()
+        : DEFAULT_AVATAR;
+
       res.json({
         success: true,
         user: {
           id: user.user_id,
           phone: user.phone,
           vip_level: user.vip_level,
-          avatar: user.avatar_url,
-          avatar_url: user.avatar_url,
+          avatar: activeAvatar,
+          avatar_url: activeAvatar,
           balance: user.balance,
           hasFundPassword: user.fund_password ? true : false,
           referral_code: user.referral_code
