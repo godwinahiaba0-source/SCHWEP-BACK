@@ -84,14 +84,27 @@ function userRoutes(pool, verifyToken, upload) {
   });
 
   router.post('/user/update-avatar', verifyToken, async (req, res) => {
+  try {
+    const userId = req.user.id || req.user.userId;
     const { avatar } = req.body;
-    try {
-      await pool.query('UPDATE users SET avatar_url = ? WHERE user_id = ?', [avatar, req.user.id]);
-      res.json({ success: true, message: 'Avatar updated successfully' });
-    } catch (err) {
-      res.status(500).json({ success: false, message: 'Failed to update avatar' });
+
+    if (typeof avatar !== 'string' || !avatar.trim()) {
+      return res.status(400).json({ success: false, message: 'Avatar is required.' });
     }
-  });
+
+    const cleanAvatar = avatar.trim();
+    await pool.query('UPDATE users SET avatar = ? WHERE id = ?', [cleanAvatar, userId]);
+
+    return res.json({
+      success: true,
+      avatar: cleanAvatar,
+      message: 'Avatar saved.'
+    });
+  } catch (err) {
+    console.error('Update avatar error:', err);
+    return res.status(500).json({ success: false, message: 'Failed to update avatar.' });
+  }
+});
 
   // Get user's team members / referrals by level
   router.get('/user/team/members', verifyToken, async (req, res) => {
