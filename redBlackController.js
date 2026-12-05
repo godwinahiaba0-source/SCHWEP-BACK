@@ -103,7 +103,7 @@ const playRedBlack = async (req, res, db) => {
 
     // Server-side 30% win chance
     const otherColor = rawChoice === 'red' ? 'black' : 'red';
-    const outcomeColor = Math.random() < 50 ? rawChoice : otherColor;
+    const outcomeColor = Math.random() < WIN_PROBABILITY ? rawChoice : otherColor;
     const suitList = SUITS[outcomeColor];
     const suit = suitList[Math.floor(Math.random() * suitList.length)];
     const rank = RANKS[Math.floor(Math.random() * RANKS.length)];
