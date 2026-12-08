@@ -145,13 +145,27 @@ const getSpinHistory = async (req, res, db) => {
   }
 
   try {
+    const [users] = await db.query(
+      `SELECT id, user_id FROM users WHERE user_id = ? OR id = ? LIMIT 1`,
+      [userId, userId]
+    );
+
+    const candidateIds = new Set([userId]);
+    if (users.length > 0) {
+      if (users[0].id !== undefined && users[0].id !== null) candidateIds.add(users[0].id);
+      if (users[0].user_id !== undefined && users[0].user_id !== null) candidateIds.add(users[0].user_id);
+    }
+
+    const idsArray = Array.from(candidateIds);
+    const placeholders = idsArray.map(() => '?').join(', ');
+
     const [rows] = await db.query(
       `SELECT id, spin_cost, reward_amount, reward_label, created_at
        FROM spin_records
-       WHERE user_id = ?
+       WHERE user_id IN (${placeholders})
        ORDER BY id DESC
        LIMIT 10`,
-      [userId]
+      idsArray
     );
 
     return res.json({ success: true, history: rows });
@@ -161,8 +175,8 @@ const getSpinHistory = async (req, res, db) => {
   }
 };
 
-function mountSpinRoutes(app, db, verifyToken) {
-  ensureSpinTable(db);
+async function mountSpinRoutes(app, db, verifyToken) {
+  await ensureSpinTable(db);
   app.post('/api/spin/claim', verifyToken, (req, res) => claimSpin(req, res, db));
   app.get('/api/spin/history', verifyToken, (req, res) => getSpinHistory(req, res, db));
 }
