@@ -2,17 +2,17 @@ const SPIN_COST = 5.0;
 
 // Exact prizes and winning probabilities (total = 100%)
 const RAFFLE_PRIZES = [
-  { label: '0.50 GHS', amount: 0.5, weight: 8 },
-  { label: '1.00 GHS', amount: 1, weight: 6 },
-  { label: '3.00 GHS', amount: 3, weight: 5 },
-  { label: '5.00 GHS', amount: 5, weight: 3 },
-  { label: '10.00 GHS', amount: 10, weight: 2 },
-  { label: '15.00 GHS', amount: 15, weight: 1 },
-  { label: '50.00 GHS', amount: 50, weight: 0.5 },
-  { label: '250.00 GHS', amount: 250, weight: 0.3 },
-  { label: '1,000.00 GHS', amount: 1000, weight: 0.2 },
-  { label: '0.00 GHS', amount: 0, weight: 70 }
-];
+  { label: '0.50 GHS', amount: 0.5, weight: 4 },
+  { label: '1.00 GHS', amount: 1, weight: 8 },
+  { label: '3.00 GHS', amount: 3, weight: 30 },
+  { label: '5.00 GHS', amount: 5, weight: 35 },
+  { label: '10.00 GHS', amount: 10, weight: 3 },
+  { label: '15.00 GHS', amount: 15, weight: 2 },
+  { label: '50.00 GHS', amount: 50, weight: 3 },
+  { label: '250.00 GHS', amount: 250, weight: 0.0 },
+  { label: '1,000.00 GHS', amount: 1000, weight: 0.0 },
+  { label: '0.00 GHS', amount: 0, weight: 15 }
+]; 
 
 function pickWeightedPrize() {
   const totalWeight = RAFFLE_PRIZES.reduce((sum, item) => sum + item.weight, 0);
