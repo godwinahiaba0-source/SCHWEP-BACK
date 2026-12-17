@@ -1,15 +1,15 @@
 const SPIN_COST = 5.0;
 
-// Exact prizes and winning probabilities from table (total = 100%)
+// Heavily weighted toward 0.00 GHS so wins are rare (total = 100%)
 const RAFFLE_PRIZES = [
-  { label: '0.00 GHS', amount: 0, weight: 12.5 },
-  { label: '0.50 GHS', amount: 0.5, weight: 12.5 },
-  { label: '1.00 GHS', amount: 1, weight: 12.5 },
-  { label: '3.00 GHS', amount: 3, weight: 12.5 },
-  { label: '5.00 GHS', amount: 5, weight: 12.5 },
-  { label: '10.00 GHS', amount: 10, weight: 12.5 },
-  { label: '15.00 GHS', amount: 15, weight: 12.5 },
-  { label: '50.00 GHS', amount: 50, weight: 12.5 },
+  { label: '0.00 GHS', amount: 0, weight: 85.0 },
+  { label: '0.50 GHS', amount: 0.5, weight: 8.0 },
+  { label: '1.00 GHS', amount: 1, weight: 4.0 },
+  { label: '3.00 GHS', amount: 3, weight: 2.0 },
+  { label: '5.00 GHS', amount: 5, weight: 0.8 },
+  { label: '10.00 GHS', amount: 10, weight: 0.15 },
+  { label: '15.00 GHS', amount: 15, weight: 0.04 },
+  { label: '50.00 GHS', amount: 50, weight: 0.01 },
   { label: '250.00 GHS', amount: 250, weight: 0 },
   { label: '1,000.00 GHS', amount: 1000, weight: 0 }
 ];
